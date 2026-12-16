@@ -52,7 +52,8 @@ from notion_client import Client
 from notion_client.helpers import collect_paginated_api
 from pprint import pprint
 import yaml, re 
-from packaging import version
+from importlib.metadata import version
+from packaging.version import Version
 
 # Please inform C. Broeg or D. Ehrenreich for updates to the Notion page
 
@@ -150,16 +151,8 @@ affil                           = author_config['flags']['affil']
 flag_inst_label                 = author_config['flags']['flag_inst_label']
 selected_list.extend(MA_nominees)
 
-from importlib.metadata import version
+notion_client_new_api = Version(version("notion-client")) >= Version("2.7.0")
 
-notion_version = version("notion-client")
-
-if notion_version < "2.7.0":
-    # code for older versions
-    notion_client_new_api = False
-else:
-    # code for 2.7.0 or newer
-    notion_client_new_api = True
 
 def affil_close():
     if affil[0] == '$':
@@ -183,6 +176,10 @@ def find_non_printable_characters(text):
     non_printable_chars = re.findall(regexp, text)
     if non_printable_chars!= []: print(non_printable_chars)
     return non_printable_chars
+
+def notion_plain_text(fragments):
+    return "".join(fragment["plain_text"] for fragment in fragments)
+
 
 def get_CST_DB():
 
@@ -227,38 +224,20 @@ def get_CST_DB():
         # print(i, end=' ')
         info = page['properties']['Ref name']['title']
         if len(info)==0: continue
-        Ref_Name.append([i['plain_text'] for i in info][0])
+        Ref_Name.append(notion_plain_text(info))
         # print(Ref_Name[-1])
         
         #mulit select
         ID.append([i['name'] for i in page['properties']['ID']['multi_select']])
         Country.append([i['name'] for i in page['properties']['Country']['multi_select']])
 
-        #strings
-        surname_list = [i['plain_text'] for i in page['properties']['Surname']['rich_text']]
-        Surname.append( surname_list[0] if surname_list else "")  # handle empty surname
-        First_Name_list = [i['plain_text'] for i in page['properties']['First Name']['rich_text']]
-        First_Name.append( First_Name_list[0] if First_Name_list else "")
-
-        entry = [i['plain_text'] for i in page['properties']['Address']['rich_text']]
-        if len(entry)==1: entry = entry[0]
-        if len(entry)==0: entry = ""
-        Address.append(entry)
-
-        entry = [i['plain_text'] for i in page['properties']['Acknow']['rich_text']]
-        if len(entry)==1: entry = entry[0]
-        if len(entry)==0: entry = ""
-        Acknow.append(entry)
-
-        entry = [i['plain_text'] for i in page['properties']['Institute']['rich_text']]
-        if len(entry)==1: entry = entry[0]
-        if len(entry)==0: entry = ""
-        Institute.append(entry)
-
-        entry = [i['plain_text'] for i in page['properties']['ORCID']['rich_text']]
-        if len(entry)==1: entry = entry[0]
-        if len(entry)==0: entry = None
-        ORCID.append(entry)
+        # Notion can split a single value across several rich-text fragments.
+        Surname.append(notion_plain_text(page['properties']['Surname']['rich_text']))
+        First_Name.append(notion_plain_text(page['properties']['First Name']['rich_text']))
+        Address.append(notion_plain_text(page['properties']['Address']['rich_text']))
+        Acknow.append(notion_plain_text(page['properties']['Acknow']['rich_text']))
+        Institute.append(notion_plain_text(page['properties']['Institute']['rich_text']))
+        ORCID.append(notion_plain_text(page['properties']['ORCID']['rich_text']) or None)
 
         #email
         entry =  page['properties']['EMAIL']['email']
@@ -310,55 +289,37 @@ def load_author_data_from_CSV(filename='CHEOPS_Science_Team.csv'):
 
     df_list1 = pd.read_csv(filename, parse_dates=dates)
 
-    # df_list1['ID'].fillna("", inplace=True)  #allow rows without ID
-    # df_list1['Acknow'].fillna("", inplace=True)  #allow rows without ID
-    df_list1['ID'] = df_list1['ID'].fillna("")  #allow rows without ID
-    df_list1['Acknow'] = df_list1['Acknow'].fillna("")  #allow rows without ID
-
-    for i in df_list1.index: 
-        df_list1.at[i,'ID'] = df_list1.at[i,'ID'].split(',') 
+    df_list1['ID'] = df_list1['ID'].fillna('').map(
+        lambda value: [role.strip() for role in re.split(r'[;,]', value) if role.strip()]
+    )
+    df_list1['Address'] = df_list1['Address'].fillna('')
+    df_list1['Acknow'] = df_list1['Acknow'].fillna('')
 
     df_list1.rename(columns={'Ref name': 'Ref_Name', 'First Name': 'First_Name'}, inplace=True)
     # df_list1.rename(columns={'Ref name': 'Ref_Name', 'Adress': 'Address', 'First Name': 'First_Name'}, inplace=True)
     # pprint(df_list1)
     return df_list1
 
-# Return intials of first names 
 def get_initials(fullname):
-  "First Name is passed and Initials are returned"
+    """Return the initials of a given name for LaTeX."""
+    digraphs = {'sz', 'gy', 'cs', 'dz', 'zs'}
+    initials = []
+    for name in fullname.split():
+        if '-' not in name and '.' in name:
+            initials.append(name)
+            continue
 
-  xs = (fullname)
-  name_list = xs.split()
+        parts = []
+        for part in filter(None, name.split('-')):
+            if part[:2].lower() in digraphs:
+                parts.append(part[0].upper() + part[1] + '.')
+            else:
+                parts.append(part[0].upper() + '.')
+        if parts:
+            initials.append('-'.join(parts))
 
-  initials = ""
+    return '~'.join(initials)
 
-  digraphs = ['Sz', 'sz', 'Gy', 'gy', 'Cs','cs', 'Dz','dz', 'Zs', 'zs'] # removing ch from digraphs, 'Ch', 'ch']
-
-  for name in name_list:  # go through each name
-    comp=name.split('-')
-    if len(comp)>1:
-        part = comp[0]
-        if len(part) > 1 and part[0:2] in digraphs:
-            part = part[0:2]
-        else:
-            part = part[0].upper()
-        initials += part
-        
-        part = comp[1]
-        if len(part) > 1 and part[0:2] in digraphs:
-            part = part[0:2]
-        else:
-            part = part[0].upper()
-        initials += '.-' + part + '. '
-    else:
-        if '.' in name:  # if already abbreviated, don't touch.
-            initials+= name + ' '
-        elif len(name) > 1 and name[0:2] in digraphs:    # not treating ty, ly, ny as they can appear in non-Hungarian names
-            initials += name[0].upper()+name[1]+'. '  # append the initial
-        else:
-            initials += name[0].upper()+'. '  # append the initial
-
-  return re.sub("\s+", "~",  initials[:-1])
 
 # Validate Inputs
 
@@ -468,8 +429,10 @@ if not set(science_enablers_list).issubset (science_enablers_list_full):
 df_manual_selected = df_author_information_DB[df_author_information_DB['Ref_Name'].isin(manual_author_list)]
 
 #check if all entries were found
+available_names = set(df_author_information_DB['Ref_Name'])
 for refname in manual_author_list:
-    assert df_author_information_DB['Ref_Name'].str.contains(refname).any()==True, ('Error !!! Missing author "'+refname+'" in the Database. Aborting.')
+    if refname not in available_names:
+        raise SystemExit(f'Missing author "{refname}" in the database.')
 
 #add all the members of the listed IDs (for exemple : CST, Board, etc.)
 
@@ -539,7 +502,7 @@ for author in authors:
     if flag_initials:
         first_names.append(get_initials(df_current_author_only.iloc[0]['First_Name']))
     else:
-        first_names.append(re.sub("\s+","~",df_current_author_only.iloc[0]['First_Name']))
+        first_names.append(re.sub(r"\s+","~",df_current_author_only.iloc[0]['First_Name']))
     
     author_institutes_list=df_current_author_only.iloc[0]['Address']
     #print(author_institutes_list)
@@ -558,125 +521,62 @@ for author in authors:
             
     authors_institutes.append(author_institutes)
     
-    #acknowledgments list following the order of the author list
-    author_acknow_list=df_current_author_only.iloc[0]['Acknow']
-    if (not isinstance(author_acknow_list, str) and str(author_acknow_list) != 'nan'):
-        author_acknow_list = author_acknow_list[0]
-    
-    if (author_acknow_list != '' ):
-        author_acknow_fnn = author_acknow_list.split(';')
-        for acknow in author_acknow_fnn:
-            ack_stripped = acknow.strip()
-            if ack_stripped not in acknowledgements:
-                acknowledgements.append(ack_stripped)
-                author_ack[ack_stripped] = [author,]                
-            else:
-                # print(author)
-                author_ack[ack_stripped].append(author) 
-
+    # Acknowledgements follow the order of the author list.
+    for acknowledgement in df_current_author_only.iloc[0]['Acknow'].split(';'):
+        acknowledgement = acknowledgement.strip()
+        if not acknowledgement or acknowledgement in acknowledgements_always:
+            continue
+        if acknowledgement not in author_ack:
+            acknowledgements.append(acknowledgement)
+        recipients = author_ack.setdefault(acknowledgement, [])
+        if author not in recipients:
+            recipients.append(author)
 
     # List of emails
     author_email=df_current_author_only.iloc[0]['EMAIL']
     authors_emails.append(author_email)
 
-# print (author_ack)
-
-def author_name_to_initials(authors):
-    result = []
-
-    for author in authors:
-        allnames = author.split(" ")
-        initials = ""
-        for n in allnames[:-1]:
-            initials = initials + n[:1]
-        initials = initials + allnames[-1][:2]
-        result.append(initials)
-    return result
-
 def magic_merge_acknowledgements(author_ack):
-    "automagically find similar acknowledgement strings and group authors TA and VV acknowledge..."
+    """Merge simple single-author credits with identical funding text."""
+    single_credit = re.compile(
+        r"(?P<initials>(?:[A-Z]\.\s*)+[A-Z]?|[A-Z]{2,}[a-z]?)"
+        r"\s+acknowledges?\s+(?P<funding>.+)"
+    )
+    by_funding = {}
+    for acknowledgement in author_ack:
+        match = single_credit.fullmatch(acknowledgement)
+        if match:
+            funding = match['funding']
+            if not funding.endswith('.'):
+                funding += '.'
+            initials = match['initials'].strip()
+            by_funding.setdefault(funding, []).append((acknowledgement, initials))
 
-    # pick out all that contain acknowledge
-    author_ack2 = {} # collect all acknowledgements tails here that contain the string "acknowledge"
-    author_ack_no_duplicates = {} # collect all acknowledgements here that do not contain the string "acknowledge" 
-    for ack, authors in author_ack.items():
-        if "acknowledge" in ack.lower():
-            idx = ack.lower().index("acknowledge")
-            ack_tail = ack[idx+12:].strip()
-            if ack_tail in author_ack2:
-                # print(author,author_ack2[ack_tail])
-                author_ack2[ack_tail].extend(authors) 
-                # print(author,author_ack2[ack_tail])
-            else:   
-                author_ack2[ack_tail] = authors.copy()
-                author_ack_no_duplicates[ack] = authors.copy()
-                # print(author)
+    merged = {}
+    consumed = set()
+    for funding, credits in by_funding.items():
+        initials = list(dict.fromkeys(label for _, label in credits))
+        if len(initials) < 2:
+            continue
+
+        if len(initials) == 2:
+            attribution = " and ".join(initials)
         else:
-            author_ack_no_duplicates[ack] = authors.copy()
+            attribution = ", ".join(initials[:-1]) + ", and " + initials[-1]
+
+        statements = [statement for statement, _ in credits]
+        merged[f"{attribution} acknowledge {funding}"] = list(dict.fromkeys(
+            author for statement in statements for author in author_ack[statement]
+        ))
+        consumed.update(statements)
+
+    return {
+        **merged,
+        **{statement: authors for statement, authors in author_ack.items() if statement not in consumed},
+    }
 
 
-        
-    # # delete single entries
-    # dict3={} # contains all acknowledgements having 2 or more authors connected to them
-    # dict3_single={} # contains all acknowledgements having 1 author connected to them
-    # for key, author in author_ack2.items():
-    #     if len(author) > 1:
-    #         dict3[key]=author
-
-
-
-
-    # reconstruct full string with all authors
-    dict4={} # contains all acknowledgements having the word acknowledge with reconstructed author initials
-    for key, authors in author_ack2.items():
-        authors_initials = (author_name_to_initials(authors))
-        text = key
-        if len(authors_initials) == 1:
-            prefix = authors_initials[0]  + " acknowledges "
-
-        elif len(authors_initials) == 2:
-            prefix = authors_initials[0] + " and " + authors_initials[1] + " acknowledge "
-        else:
-            prefix = ""
-            for a in authors_initials[:-2]:
-                prefix = prefix + a + ", "
-            prefix = prefix + authors_initials[-2] + ", and " + authors_initials[-1] + " acknowledge "
-        dict4[prefix + key ] = authors
-
-    def author_in_dict(author, dict0):
-        author_in_dict = False
-        for ack, auth in dict0.items():
-            if author in auth: 
-                author_in_dict=True
-                return True, ack
-        return author_in_dict, None
-
-    # # now go through author_ack and check if any names need updates
-    # result_dict = {}
-    # for ack, author in author_ack_no_duplicates.items():
-    #     # if len(author) == 1:
-    #         # if author in any value of dict4, replace ack with dict4 version
-    #     if author_in_dict(author[0], dict4)[0]:
-    #         tmp, new_ack = author_in_dict(author[0], dict4)
-    #         result_dict[new_ack] = author_ack_no_duplicates[ack]
-    #         # print("new ack for ", author[0], new_ack)
-    #     else:
-    #         result_dict[ack] = author_ack_no_duplicates[ack]
-    #         # print("keeping entry", author, ack)
-    # return result_dict,author_ack_no_duplicates
-
-    # now list all acknowledgements without and with the word acknowledge
-    result_dict = {**dict4, **author_ack_no_duplicates}
-    return result_dict, author_ack_no_duplicates
-    
-
-
-res,author_ack_no_duplicates = (magic_merge_acknowledgements(author_ack=author_ack))
-# res = author_ack
-author_ack = res
-
-# for ack, auth in author_ack_no_duplicates.items():
-#     print(ack, auth)
+author_ack = magic_merge_acknowledgements(author_ack)
 
 
 # get all surnames
@@ -686,7 +586,7 @@ orcid    = []
 
 for ref_name in authors:
     name = df_author_information_DB[df_author_information_DB['Ref_Name'] == ref_name].Surname.tolist()[0].strip()
-    surnames.append(re.sub("\s+","~",name))
+    surnames.append(re.sub(r"\s+","~",name))
 
     orcid_number = df_manual_selected_plus_all_ST[df_manual_selected_plus_all_ST['Ref_Name'] == ref_name].ORCID.tolist()[0]
     #print(orcid_number)
@@ -699,16 +599,14 @@ outF = open("authors.txt", "w")
 last_author_idx = len(authors) - 1
 
 for l,line in enumerate(authors): 
-  line_str=f"{first_names[l]}~{surnames[l]}" + affil + r"{"
-  if len(authors_institutes[l])==0:
-      line_str+=str(0) + r"}" + affil_close() + ","
-  else:
-      for k in range(len(authors_institutes[l])):
-          line_str+=r"\ref{inst:" + str(authors_institutes[l][k]+1) + "}"  +","
-  line_str=line_str[:-1] + r"}" + affil_close()
+  institute_numbers = [str(index + 1) for index in authors_institutes[l]]
+  if flag_inst_label:
+      institute_numbers = [rf"\ref{{inst:{number}}}" for number in institute_numbers]
+  markers = ",".join(institute_numbers) if institute_numbers else "0"
+  line_str = f"{first_names[l]}~{surnames[l]}{affil}{{{markers}}}" + affil_close()
 
   if (orcid[l] != 'missing' and flag_orcid):
-      line_str+=   "\,$^{\href{https://orcid.org/" + str(orcid[l]) + "}{\protect\includegraphics[height=0.19cm]{figures/orcid.pdf}}}$"
+      line_str += r"\,$^{\href{https://orcid.org/" + str(orcid[l]) + r"}{\protect\includegraphics[height=0.19cm]{figures/orcid.pdf}}}$"
 
   if l != last_author_idx:
       line_str+=   author_separator
@@ -736,7 +634,7 @@ outF = open("institutes.txt", "w")
 last_inst_idx = len(institutes) - 1
 for l,line in enumerate(institutes):
   if flag_inst_label:
-    line_str="\label{inst:"+str(l+1)+"} "+line.rstrip()
+    line_str = rf"\label{{inst:{l + 1}}} " + line.rstrip()
   else:
     line_str="$^{"+str(l+1)+"}$ "+line.rstrip()
   if l != last_inst_idx: line_str = line_str +r" \and"
