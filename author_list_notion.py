@@ -50,7 +50,6 @@ import unicodedata
 import notion_client
 from notion_client import Client 
 from notion_client.helpers import collect_paginated_api
-from pprint import pprint
 import yaml, re 
 from importlib.metadata import version
 from packaging.version import Version
@@ -165,17 +164,44 @@ def affil_close():
 ########################################################################
 ########################################################################
 ########################################################################
-def find_non_printable_characters(text):
-    if not isinstance(text, str):
-        return []
-    # Use a regular expression to find non-printable characters
-    # regexp = r'[^\x20-\x7E\xC0-\xFF\'"’”]'
-    regexp = r'[^\x20-\x7E\xA1-\xFF\'"’”\u201C\u201D\u201E\u2018\u2016\u2017]'
-    
+def warn_about_unusual_characters(author_data):
+    """Show the location and surrounding text of each flagged character."""
+    allowed_characters = re.compile(
+        r"[\x20-\x7E\xA1-\xFF’”\u201C\u201D\u201E\u2018\u2016\u2017"
+        r"ĄąĆćĘęŁłŃńŚśŹźŻż"  # Polish letters outside Latin-1
+        r"ČčĎďĚěŇňŘřŠšŤťŮůŽž]"  # Czech letters outside Latin-1
+    )
+    control_names = {"\t": "CHARACTER TABULATION", "\n": "LINE FEED", "\r": "CARRIAGE RETURN"}
+    columns = author_data.columns
+    ref_name_index = columns.get_loc("Ref_Name")
 
-    non_printable_chars = re.findall(regexp, text)
-    if non_printable_chars!= []: print(non_printable_chars)
-    return non_printable_chars
+    for row in author_data.itertuples(index=False, name=None):
+        author = row[ref_name_index]
+        for field, value in zip(columns, row):
+            if not isinstance(value, str):
+                continue
+
+            for offset, char in enumerate(value):
+                if not char.isprintable():
+                    issue = "Non-printable character"
+                elif not allowed_characters.fullmatch(char):
+                    issue = "Printable character outside the allowed range"
+                else:
+                    continue
+
+                code_point = f"U+{ord(char):04X}"
+                name = unicodedata.name(char, control_names.get(char, "UNNAMED CHARACTER"))
+                line = value.count("\n", 0, offset) + 1
+                column = offset - value.rfind("\n", 0, offset)
+                start = max(0, offset - 20)
+                end = offset + 21
+                before = ("…" if start else "") + value[start:offset]
+                after = value[offset + 1:end] + ("…" if end < len(value) else "")
+                context = f"{before}[{code_point}]{after}"
+                print(f"Warning: {issue} {code_point} {name} in {author!r}, "
+                      f"field {field!r}, line {line}, column {column}.\n"
+                      f"  {context!r}")
+
 
 def notion_plain_text(fragments):
     return "".join(fragment["plain_text"] for fragment in fragments)
@@ -297,7 +323,6 @@ def load_author_data_from_CSV(filename='CHEOPS_Science_Team.csv'):
 
     df_list1.rename(columns={'Ref name': 'Ref_Name', 'First Name': 'First_Name'}, inplace=True)
     # df_list1.rename(columns={'Ref name': 'Ref_Name', 'Adress': 'Address', 'First Name': 'First_Name'}, inplace=True)
-    # pprint(df_list1)
     return df_list1
 
 def get_initials(fullname):
@@ -382,23 +407,7 @@ else:
     assert False, "Please set Source_of_author_data to one of 'Notion', 'CSV', 'Notion_and_CSV'"
 
 
-#find non-printable characters ==========================================
-
-# Select only string columns
-string_columns = df_author_information_DB.select_dtypes(include=['object'])
-
-# Apply the function to the string columns
-df_with_non_printable = string_columns.map(find_non_printable_characters)
-
-
-rows_with_non_printable = df_with_non_printable.map(lambda x: len(x) > 0)
-
-df_containing_non_printable = df_author_information_DB[rows_with_non_printable.any(axis=1)]
-if len(df_containing_non_printable):
-    print("\n Warning: Some fields contain non-printing characters:")
-    pprint(df_containing_non_printable)
-    print("done \n")
-
+warn_about_unusual_characters(df_author_information_DB)
 
 
 # warn for empty entries:
