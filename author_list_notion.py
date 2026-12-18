@@ -23,7 +23,7 @@ from packaging.version import Version
 
 
 # Keep in sync with the release tag for standalone copies.
-__version__ = "3.0"
+__version__ = "3.1"
 
 # Members of these groups are automatically included during their term.
 AUTOMATIC_ROLES = {"CST", "Associate", "Board", "EO", "MA", "ESAPS", "SE"}
