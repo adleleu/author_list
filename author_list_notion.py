@@ -22,6 +22,9 @@ from notion_client.helpers import collect_paginated_api
 from packaging.version import Version
 
 
+# Keep in sync with the release tag for standalone copies.
+__version__ = "3.0"
+
 # Members of these groups are automatically included during their term.
 AUTOMATIC_ROLES = {"CST", "Associate", "Board", "EO", "MA", "ESAPS", "SE"}
 
@@ -453,6 +456,7 @@ def build_outputs(authors: pd.DataFrame, style: OutputStyle) -> dict[str, str]:
 
 
 def main() -> None:
+    print(f"CHEOPS author list v{__version__}")
     config = read_yaml("author_list_config.yaml")
     files = config["filenames"]
     source = files["Source_of_author_data"]
